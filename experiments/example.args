@@ -1,0 +1,18 @@
+--grid
+E=--algo=EPIBT --horizon={3,4} --revisit=100 --revisit-inc=1 --rank-tail=0 --wait-op=0 --tie-break={random,active}
+--variant
+SQM=--algo=SQM --horizon=3 --revisit=10 --tie-break=active
+--ref
+E_3_random
+--model
+RM
+--maps
+warehouse-la,random-128-128-10-la
+--scens
+k1-n0300,mix-occ200
+--seeds
+1-3
+--steps
+3000
+--out
+runs/example
