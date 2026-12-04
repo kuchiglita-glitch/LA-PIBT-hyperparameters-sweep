@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: 'pilot = 80 runs; full = all selected levels and seeds'
+        description: 'pilot = 120 runs; full = all selected levels and seeds'
         type: choice
         options: [pilot, full]
         default: pilot
@@ -20,6 +20,14 @@ on:
         description: 'Last seed (full only)'
         type: number
         default: 25
+      target_minutes:
+        description: 'Estimated padded minutes per full-sweep shard (5..240)'
+        type: number
+        default: 90
+      max_parallel:
+        description: 'Maximum simultaneous benchmark jobs (1..20)'
+        type: number
+        default: 12
       previous_run_id:
         description: 'Optional: run ID containing a pibt-results artifact from the same commit'
         type: string
@@ -61,11 +69,15 @@ jobs:
           FIRST: ${{ inputs.seed_first }}
           LAST: ${{ inputs.seed_last }}
           PREVIOUS: ${{ inputs.previous_run_id }}
+          TARGET_MINUTES: ${{ inputs.target_minutes }}
+          MAX_PARALLEL: ${{ inputs.max_parallel }}
         run: |
+          [[ "$MAX_PARALLEL" =~ ^[0-9]+$ ]] && (( MAX_PARALLEL >= 1 && MAX_PARALLEL <= 20 )) || exit 2
           args=()
           if [[ -n "$PREVIOUS" ]]; then args+=(--previous pibt-previous); fi
           python tools/pibt_ci.py prepare --scope "$SCOPE" --level "$LEVEL" \
-            --first "$FIRST" --last "$LAST" --source "$GITHUB_SHA" "${args[@]}"
+            --first "$FIRST" --last "$LAST" --source "$GITHUB_SHA" \
+            --target-minutes "$TARGET_MINUTES" "${args[@]}"
           make -j2 MODE=release build/run_one
           cp build/run_one pibt-plan/run_one
       - uses: actions/upload-artifact@v4
@@ -82,7 +94,7 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: ${{ inputs.max_parallel }}
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4

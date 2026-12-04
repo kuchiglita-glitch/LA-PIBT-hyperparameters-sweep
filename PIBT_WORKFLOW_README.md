@@ -1,51 +1,53 @@
-# PIBT benchmark — установка в новый репозиторий
+# PIBT benchmark: calibrated sweep
 
-Основа: LA-PIBT, upstream commit `b4e9cc20b0eaaae01e4635e4c8074fe382838bc0`.
-Никакие существующие файлы алгоритмов не меняются. Нужны только два новых файла:
+## Installation
 
-- `.github/workflows/pibt-benchmark.yml`
-- `tools/pibt_ci.py`
-
-Распакуйте архив в корень нового репозитория (там, где `Makefile`, `tools/`, `maps/`).
+Use the optimized source from `optimization-proposal`, commit `5b4869d6b282b92cf4eb8a7c3ecd2d0a677e73dc` (or its equivalent in the sweep repository). Extract this archive into the repository root, preserving paths. No C++ source files are overwritten.
 
 ```bash
 git add .github/workflows/pibt-benchmark.yml tools/pibt_ci.py
-git commit -m "Add sharded PIBT benchmark workflow"
+git commit -m "Calibrate PIBT benchmark shards"
 git push
 ```
 
-Запуск: GitHub → Actions → PIBT benchmark (PM + RM) → Run workflow.
-Файл workflow должен быть на default branch, чтобы был доступен ручной запуск.
+The full sweep needs the successful calibration `timings.csv` (download artifact `pibt-calibration` from the calibration run in the main repository). Copy it to `tools/pibt-calibration.csv` and commit it before starting the full sweep. Only timings, not raw results, are imported across repositories. The calibration hardware may differ; compare runner type and available memory. Do not mix results across different code SHAs or run protocols.
 
-## Настройки
+## Run
 
-- `scope=pilot` (по умолчанию): уровни 1 и 10, один seed (`seed_first`), все 5 карт и 4 состава, PM и RM; 80 прогонов, каждый по 5000 тактов.
-- `scope=full`, `level=all`, `seed_first=1`, `seed_last=25`: полные 10 000 прогонов.
-- `scope=full`, `level=1` … `10`: один уровень, до 1000 прогонов.
-- `previous_run_id`: ID предыдущего запуска с артефактом `pibt-results` (не URL). Повторно используются только проверенные завершённые прогоны из того же commit SHA и протокола. Например, после пилота можно запустить full и указать ID пилота. Для продолжения полного запуска выберите full/all/1/25 и ID предыдущего полного запуска. Не меняйте исходный commit между такими запусками; при изменении workflow/кода старые результаты не подмешиваются.
+Actions → PIBT benchmark (PM + RM) → Run workflow (the workflow must exist on the default branch).
 
-Прогоны: `PIBT`, `lifelong`, 5000 ticks, 1000 ms budget на каждый такт планировщика, `sg`, `random`, без guidance/reroot, траектории выключены. Горизонт PM=1, RM=3. Остальные параметры оставлены по умолчанию исходного кода. Размеры задаются точными числами агентов, уровень 1..10 умножает шаг из таблицы пользователя. Смешанный состав не строго равноплощадной: площади 200:180:200 на уровень (для empty 50:45:50).
+- `scope=pilot`: 120 runs, levels 1, 5, 10, one seed (`seed_first`). Only needed if calibration must be repeated.
+- `scope=full`: select `level=all` or 1..10 and inclusive `seed_first`, `seed_last` in 1..25. Full grid: 5 maps × 4 fleets × 10 levels × 25 seeds × 2 models = 10,000 runs.
+- `target_minutes=90`: padded estimated runtime per shard, range 5..240. Estimates interpolate between measured levels 1, 5, 10 for each map/fleet/model, multiply by 1.5, add five seconds per run, and pack PM/RM pairs using first-fit decreasing. Refuses more than 240 shards; select fewer seeds or levels if necessary. A shard estimate is not a guaranteed bound.
+- `max_parallel=12`: adjustable within 1..20, subject to your actual GitHub plan, availability, spending limits and permitted usage. Concurrency does not reduce total runner minutes.
+- `previous_run_id`: optional result artifact from the exact same source SHA and run protocol, preferably with the same scope. The collector will keep only the current selection. Repeat the same selection to resume incomplete work. Artifacts expire after 14 days.
 
-В каждом сценарии PM/RM получают одинаковые стартовые позиции, цели и начальные ориентации; seed сценария и seed планировщика совпадают. Используется upstream `Placer` (largest component, непересекающиеся старты/цели). Для смешанного флота новый детерминированный RNG учитывает точные counts. Если исходная случайная расстановка не удаётся, пробуются до 3 дополнительных детерминированных попыток, без уменьшения числа агентов. Результат с ошибкой отмечается в `missing.csv`. Фиксированы Python 3.12 (ветка), numpy 2.2.6, scipy 1.15.3. Сценарии не загружаются в артефакт: SHA256 карты и сценария, seed и номер попытки сохраняются; воспроизводить их можно через функции адаптера с теми же исходниками и зависимостями.
+Runtime settings are unchanged except for `--prune-heuristics=100`: PIBT, lifelong, 5000 ticks, 1000 ms per planning tick, sg, random tie break, no guidance/reroot, PM horizon 1, RM horizon 3, extra metrics, window 1000, no trajectories. Scenario generator uses original exact-count protocol `pibt-exact-counts-v1`; run protocol is `pibt-exact-counts-prune100-v2` to prevent accidental reuse of incompatible results. PM and RM share a deterministic scenario. Fixed numpy 2.2.6 and scipy 1.15.3.
 
-## Workers и ограничения
+## Limits and planning
 
-Один build job, затем матрица максимум 200 shards по 50 прогонов для полного набора; `max-parallel: 20` ограничивает число одновременно исполняемых jobs, не гарантирует 20 доступных runners. Один процесс симулятора на runner. Worker останавливает запуск новых задач по достижении 300 минут; прерванные задачи считаются незавершёнными. Жёсткий GitHub timeout 360 минут. `fail-fast: false`; артефакты пишутся даже при обычных ошибках. Если runner потерян целиком, его текущие данные могут потеряться. Финальная сборка считает незавершённые запуски ошибкой workflow, но всё равно выгружает частичные результаты. Отдельные shard artifacts также доступны, если сборка не удалась.
+Use actual calibration values before deciding how many seeds per batch are affordable. For a planning-only preview, run from the project root (no simulation or compilation):
 
-Лимиты и расходы: 10 000 прогонов — большой benchmark, 20 runners не уменьшают суммарные billed minutes. Проверьте доступную квоту и бюджет до запуска full, а также условия допустимого использования GitHub Actions. Пилот предназначен для оценки ресурсов, а не для обхода лимитов. 1000 ms — не ограничение времени всего прогона; суммарное время может быть существенно больше. На плотных картах возможны OOM, таймауты и ошибки расстановки. Уменьшайте размер выбранного набора при необходимости, либо используйте разрешённые вычислительные ресурсы. Никаких автоматических повторных запусков нет.
+```bash
+GITHUB_OUTPUT=/tmp/pibt-matrix.txt python3 tools/pibt_ci.py prepare \
+  --scope full --level all --first 1 --last 25 \
+  --source "$(git rev-parse HEAD)" --target-minutes 90 --plan pibt-preview
+```
 
-## Результаты
+The prepare command prints estimated sequential runner hours, padded shard load and shard count. The worker runs one simulator at a time; it stops starting work near 300 minutes and bounds a subprocess by the remaining worker time. The workflow step timeout is 320 minutes and job timeout 360 minutes. Ordinary failures are reported in partial artifacts. A runner termination or OOM may lose data; no scheduler can guarantee that GitHub quotas, queueing or platform restrictions will never apply. Check your account's Actions usage and budget before starting. Do not start overlapping full sweeps.
 
-Actions → выбранный run → Artifacts → `pibt-results` (ZIP; хранение 14 дней).
+## Results
 
-- `results.csv` — только полностью завершённые прогоны, одна строка на прогон; метрики из upstream `tools/collect.py`, включая throughput по окнам, время планирования, счётчики по размерам; дополнительные columns: точные counts, occupancy, level, hashes, source SHA.
-- `status.csv` — все ожидаемые прогоны и их статус.
-- `missing.csv` — только ошибки/пропуски, с причинами при наличии.
-- `raw/` — `meta.json`, `cmd.txt`, `status.json`, для ошибок также `run.log` если симулятор запустился.
-- `expected.json`, `provenance.json`, `summary.txt` — ожидаемая сетка и происхождение результатов.
+`pibt-results` contains `results.csv`, `status.csv`, `missing.csv`, `timings.csv` (successful runs), raw metadata/commands/status/resource usage, `expected.json`, `provenance.json`, `summary.txt`. `pibt-plan` contains `estimated_shards.json`, the manifest and executable. `elapsed_seconds` in timing CSV is the measured simulator process time including startup; generation_seconds is separate; wall_seconds is the C++ recorded executor loop time; max_rss_kb comes from GNU time. The calibration artifact from the main repo is for planning only; it is not a substitute for the final sweep results.
 
-В артефакте нет траекторий и бинарника (бинарник в отдельном pibt-plan). Отчёт не делает статистического усреднения: можно использовать `tools/plot.py` или обработать CSV отдельно. Для графиков используйте occupancy и model, не объединяйте PM/RM. Проверяйте `missing.csv` до любых сравнений.
+If running batches, download and extract each result ZIP into a separate directory. From project root, combine batches into the full expected grid (all must share source SHA/protocol):
 
-## Проверки и ограничения разработки
+```bash
+python3 tools/pibt_ci.py merge --batch batch-01 --batch batch-02 --output pibt-merged
+```
 
-CLI и импорты сверены с upstream b4e9cc2. Проверены синтаксис Python/YAML, количество/уникальность комбинаций, точные максимумы и логика сборки/возобновления на искусственных данных. C++ не собирался, настоящие сценарии и прогоны не запускались, GitHub workflow не запускался. Нужен первый пробный запуск в новом репозитории. Старый репозиторий не изменялся.
+Missing combinations are reported; merge exits 2 until all 10,000 runs are valid. To resume, use a workflow with the same commit and scope as the incomplete batch. Full artifacts may be large; retain local copies, check storage quota.
+
+## Validation
+
+Python syntax and YAML parsing checked; synthetic 120-row calibration was used to verify packing all 10,000 unique job IDs with capacity constraints. This is not a test of real scenario generation, C++ execution, workflow deployment, actual runner timings, or the offline merge with real artifacts. No large local experiments were run. The separate remote calibration workflow is the first actual check of the optimized code with pruning enabled.
