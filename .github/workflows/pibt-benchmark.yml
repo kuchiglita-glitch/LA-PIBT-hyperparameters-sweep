@@ -41,6 +41,7 @@ permissions:
 concurrency:
   group: pibt-benchmark-${{ github.repository }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   prepare:
