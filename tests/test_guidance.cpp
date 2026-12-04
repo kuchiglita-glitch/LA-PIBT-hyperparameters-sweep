@@ -162,6 +162,71 @@ void test_guidance_is_a_weight_not_a_constraint() {
               << equal << " равно, " << greater << " больше), LB не сдвинулся\n";
 }
 
+void test_prune_heuristics() {
+    Map map = rooms_map(17, 17, 8, 3);
+    Grid grid(map);
+    AgentSet agents;
+    Agent small;
+    small.k = 0;
+    small.start = grid.to_pos(2, 2);
+    small.goal = grid.to_pos(2, 4);
+    small.start_dir = 0;
+    agents.push_back(small);
+    Agent large;
+    large.k = 1;
+    large.start = grid.to_pos(5, 5);
+    large.goal = grid.to_pos(5, 3);
+    large.start_dir = 0;
+    agents.push_back(large);
+
+    for (MotionModel model: {MotionModel::PM, MotionModel::RM}) {
+        for (GuidanceKind kind: {GuidanceKind::NONE, GuidanceKind::G0}) {
+            InstanceConfig cfg;
+            cfg.model = model;
+            cfg.task = TaskType::LIFELONG;
+            cfg.horizon = 3;
+            cfg.guidance = cfg_of(kind);
+            Instance instance(Map(map), AgentSet(agents), cfg);
+            assert(instance.validate().ok);
+            const std::vector<uint32_t> current{small.start, large.start};
+
+            std::vector<uint32_t> plain_old, guided_old;
+            for (uint32_t r = 0; r < instance.agents_num(); r++) {
+                const auto &a = instance.agents()[r];
+                const uint32_t node = instance.start_node(r);
+                auto &plain = instance.heuristic(a.k);
+                auto &guided = instance.ranking_heuristic(a.k);
+                plain_old.push_back(plain.get(node, a.goal));
+                guided_old.push_back(guided.get(node, a.goal));
+                assert(plain.get(node, current[r]) == 0);
+                assert(guided.get(node, current[r]) == 0);
+                assert(plain.cached_rows() == 2);
+                assert(guided.cached_rows() == 2);
+            }
+
+            instance.prune_heuristics(current);
+
+            for (uint32_t r = 0; r < instance.agents_num(); r++) {
+                const auto &a = instance.agents()[r];
+                const uint32_t node = instance.start_node(r);
+                auto &plain = instance.heuristic(a.k);
+                auto &guided = instance.ranking_heuristic(a.k);
+                assert(plain.cached_rows() == 1);
+                assert(guided.cached_rows() == 1);
+                assert(plain.get(node, current[r]) == 0);
+                assert(guided.get(node, current[r]) == 0);
+                assert(plain.cached_rows() == 1);
+                assert(guided.cached_rows() == 1);
+                assert(plain.get(node, a.goal) == plain_old[r]);
+                assert(guided.get(node, a.goal) == guided_old[r]);
+                assert(plain.cached_rows() == 2);
+                assert(guided.cached_rows() == 2);
+            }
+        }
+    }
+    std::cout << "  heuristic pruning: current rows retained, evicted rows rebuilt\n";
+}
+
 void test_field_from_file() {
     Map map = rooms_map(9, 9, 8, 3);
     Grid grid(map);
@@ -259,6 +324,7 @@ void test_runs_stay_valid() {
 int main() {
     std::cout << "test_guidance\n";
     test_guidance_is_a_weight_not_a_constraint();
+    test_prune_heuristics();
     test_field_from_file();
     test_runs_stay_valid();
     std::cout << "test_guidance: PASSED\n";

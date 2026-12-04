@@ -24,9 +24,19 @@ public:
 
     [[nodiscard]] uint32_t get(uint32_t node, uint32_t target_pos) const;
 
+    // Row references remain valid across cache insertions; do not retain them
+    // across clear()/eviction. Callers must exclude concurrent eviction.
+    [[nodiscard]] const std::vector<uint32_t> &distances_to(uint32_t target_pos) const {
+        return row(target_pos);
+    }
+
     void prepare(const std::vector<uint32_t> &target_positions, uint32_t threads = 0);
 
     [[nodiscard]] uint32_t cached_rows() const;
+
+    // Evict rows not in keep_targets. Call only between planning steps,
+    // when no other thread is reading or preparing heuristic rows.
+    void retain(const std::vector<uint32_t> &keep_targets);
 
     void clear();
 

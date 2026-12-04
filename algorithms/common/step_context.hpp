@@ -130,7 +130,8 @@ private:
     void build_order(const World &world);
     void build_candidates(const World &world, const CandidatePolicy &policy);
     [[nodiscard]] int64_t smart_dist(const World &world, uint32_t agent,
-                                     uint32_t op) const;
+                                     uint32_t op,
+                                     const std::vector<uint32_t> *distances) const;
     int64_t tie_break(uint32_t op);
 
     const Instance *instance_ = nullptr;

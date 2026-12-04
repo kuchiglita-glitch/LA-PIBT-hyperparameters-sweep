@@ -93,6 +93,10 @@ public:
 
     void warmup_heuristics(uint32_t threads = 0) const;
 
+    // Keep only current goals, separately for each size class.
+    // Requires a quiescent heuristic cache (no concurrent readers).
+    void prune_heuristics(const std::vector<uint32_t> &goals) const;
+
     [[nodiscard]] AgentSet::Validation validate() const { return agents_.validate(grid_); }
 
     [[nodiscard]] std::string describe() const;

@@ -83,6 +83,15 @@ Executor::Result Executor::run(MetricSet *metrics, Recorder *recorder) {
 
         result.steps = step + 1;
 
+        // The goals may have changed above. Prune after all readers have
+        // finished, outside the existing planner/tick timing measurements.
+        if (config_.prune_heuristics_every > 0 &&
+            result.steps % config_.prune_heuristics_every == 0) {
+            std::vector<uint32_t> current(n);
+            for (uint32_t r = 0; r < n; r++) current[r] = world_.goal(r);
+            instance_.prune_heuristics(current);
+        }
+
         if (config_.stop_when_solved && should_stop()) {
             result.solved = true;
             break;

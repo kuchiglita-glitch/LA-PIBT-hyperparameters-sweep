@@ -35,8 +35,8 @@ enum class PriorityRule : uint8_t {
 const char *priority_rule_name(PriorityRule rule);
 
 // Mutable run state: positions, goals, priorities.
-// validate() checks an action set pairwise, independently of any planner's
-// reservation tables, and apply() fails on the first conflict.
+// validate() checks actions independently of planner reservation tables.
+// A cell-based fast path uses the pairwise implementation for diagnostics.
 class World {
 public:
     enum class ConflictKind : uint8_t {
@@ -110,6 +110,9 @@ public:
     [[nodiscard]] uint32_t simulate(uint32_t agent, ActionType action) const;
 
 private:
+    [[nodiscard]] bool validate_pairwise(const std::vector<ActionType> &actions,
+                                        std::vector<Conflict> *out) const;
+
     const Instance *instance_ = nullptr;
     bool guided_priorities_ = false;
     int64_t size_bias_ = 0;

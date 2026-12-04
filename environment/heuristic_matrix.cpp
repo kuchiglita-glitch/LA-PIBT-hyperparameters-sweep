@@ -6,6 +6,7 @@
 #include <queue>
 #include <thread>
 #include <functional>
+#include <unordered_set>
 
 namespace lamapf {
 HeuristicMatrix::HeuristicMatrix(const Graph &graph, bool use_guidance)
@@ -105,6 +106,15 @@ void HeuristicMatrix::prepare(const std::vector<uint32_t> &target_positions,
 uint32_t HeuristicMatrix::cached_rows() const {
     std::lock_guard<std::mutex> guard(mutex_);
     return static_cast<uint32_t>(rows_.size());
+}
+
+void HeuristicMatrix::retain(const std::vector<uint32_t> &keep_targets) {
+    const std::unordered_set<uint32_t> keep(keep_targets.begin(), keep_targets.end());
+    std::lock_guard<std::mutex> guard(mutex_);
+    for (auto it = rows_.begin(); it != rows_.end();) {
+        if (keep.count(it->first)) ++it;
+        else it = rows_.erase(it);
+    }
 }
 
 void HeuristicMatrix::clear() {

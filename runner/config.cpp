@@ -36,6 +36,7 @@ std::string ExperimentConfig::describe() const {
     out << instance_config().describe() << " | " << planner.describe()
         << " | budget=" << step_budget_ms << "ms";
     if (guidance.enabled()) out << " | " << guidance.describe();
+    if (prune_heuristics_every > 0) out << " | prune-heuristics=" << prune_heuristics_every;
     out << " seed=" << seed;
     return out.str();
 }
@@ -197,6 +198,8 @@ PP
 
 execution
   --steps=N                  0 = steps-multiplier * makespan_lb
+  --prune-heuristics=N       раз в N тактов оставлять в кэше только текущие цели
+                             (0 = не очищать; для длинных lifelong-прогонов)
   --steps-multiplier=M
   --budget-ms=MS             бюджет планировщика на такт
   --seed=S
@@ -325,6 +328,7 @@ void apply_option(ExperimentConfig &cfg, const std::string &key,
         }
 
         else if (key == "steps") cfg.max_steps = parse_u32(value);
+        else if (key == "prune-heuristics") cfg.prune_heuristics_every = parse_u32(value);
         else if (key == "steps-multiplier") cfg.steps_multiplier = parse_u32(value);
         else if (key == "budget-ms") cfg.step_budget_ms = parse_u32(value);
         else if (key == "seed") cfg.seed = std::stoull(value);

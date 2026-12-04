@@ -177,6 +177,20 @@ void Instance::warmup_heuristics(uint32_t threads) const {
     }
 }
 
+void Instance::prune_heuristics(const std::vector<uint32_t> &goals) const {
+    VERIFY(goals.size() == agents_num(), "expected one current goal per agent");
+    for (uint32_t k: size_classes_) {
+        std::vector<uint32_t> keep;
+        for (uint32_t r = 0; r < agents_num(); r++) {
+            if (agents_[r].k == k) keep.push_back(goals[r]);
+        }
+        heuristic(k).retain(keep);
+        if (k < guided_.size() && guided_[k] != nullptr) {
+            guided_[k]->retain(keep);
+        }
+    }
+}
+
 std::string Instance::describe() const {
     std::ostringstream out;
     out << "Instance{" << grid_.rows() << 'x' << grid_.cols()

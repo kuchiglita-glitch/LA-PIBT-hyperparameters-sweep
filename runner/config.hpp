@@ -34,6 +34,7 @@ struct ExperimentConfig {
     uint32_t max_steps = 0;
     uint32_t steps_multiplier = 10;
     uint32_t step_budget_ms = 1000;
+    uint32_t prune_heuristics_every = 0; // 0 disables periodic eviction
     uint64_t seed = 0;
     bool stop_when_solved = true;
 

@@ -161,6 +161,70 @@ uint32_t World::simulate(uint32_t agent, ActionType action) const {
 bool World::validate(const std::vector<ActionType> &actions,
                      std::vector<Conflict> *out) const {
     VERIFY(actions.size() == agents_num(), "actions size mismatch");
+    const Grid &grid = instance_->grid();
+    const ConflictModel model = instance_->conflict_model();
+    const uint32_t n = agents_num();
+    constexpr uint32_t none = OccupancyTable::NO_AGENT;
+
+    // Independent of planner tables. On failure, preserve the original
+    // complete, ordered conflict report (including invalid actions).
+    auto invalid = [&]() {
+        return out ? validate_pairwise(actions, out) : false;
+    };
+
+    std::vector<uint32_t> from_owner(grid.cells_num(), none);
+    std::vector<uint32_t> to_owner(grid.cells_num(), none);
+    std::vector<uint32_t> to(n);
+    auto footprint = [&](uint32_t pos, uint32_t k, auto &&visit) {
+        const int32_t row = grid.row_of(pos), col = grid.col_of(pos);
+        const int32_t kk = static_cast<int32_t>(k);
+        for (int32_t dr = -kk; dr <= kk; ++dr) {
+            for (int32_t dc = -kk; dc <= kk; ++dc) {
+                const uint32_t cell = grid.to_pos(row + dr, col + dc);
+                if (cell == 0 || !visit(cell)) return false;
+            }
+        }
+        return true;
+    };
+
+    for (uint32_t r = 0; r < n; ++r) {
+        const uint32_t next = simulate(r, actions[r]);
+        if (next == 0) return invalid();
+        to[r] = instance_->graph_of_agent(r).pos_of(next);
+        if (!footprint(positions_[r], sizes_[r], [&](uint32_t cell) {
+                if (from_owner[cell] != none) return false;
+                from_owner[cell] = r;
+                return true;
+            })) {
+            // An overlapping or invalid initial configuration is not the
+            // usual case; preserve legacy semantics even for such inputs.
+            return validate_pairwise(actions, out);
+        }
+        if (!footprint(to[r], sizes_[r], [&](uint32_t cell) {
+                if (to_owner[cell] != none) return false;
+                to_owner[cell] = r;
+                return true;
+            })) return invalid();
+    }
+
+    // Vertex conflicts have been ruled out. For each intersection of
+    // B(to[r], k_r) with B(from[j], k_j), the swept model rejects it,
+    // while vertex/edge requires the reverse intersection as well.
+    // Scanning all r covers both directions of every pair.
+    for (uint32_t r = 0; r < n; ++r) {
+        if (!footprint(to[r], sizes_[r], [&](uint32_t cell) {
+                const uint32_t j = from_owner[cell];
+                if (j == none || j == r) return true;
+                if (model == ConflictModel::SWEPT) return false;
+                return !overlap(positions_[r], sizes_[r], to[j], sizes_[j], grid);
+            })) return invalid();
+    }
+    return true;
+}
+
+bool World::validate_pairwise(const std::vector<ActionType> &actions,
+                              std::vector<Conflict> *out) const {
+    VERIFY(actions.size() == agents_num(), "actions size mismatch");
 
     const Grid &grid = instance_->grid();
     const ConflictModel model = instance_->conflict_model();

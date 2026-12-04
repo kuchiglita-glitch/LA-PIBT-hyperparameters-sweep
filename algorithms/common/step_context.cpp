@@ -100,19 +100,20 @@ uint64_t StepContext::memory_bytes() const {
 }
 
 int64_t StepContext::smart_dist(const World &world, uint32_t agent,
-                                uint32_t op) const {
+                                uint32_t op,
+                                const std::vector<uint32_t> *distances) const {
     if (world.is_disabled(agent) && !config_.rank_at_goal) {
         return static_cast<int64_t>(op);
     }
 
     const OperationMap &omap = omap_of(agent);
     const Graph &graph = instance_->graph_of_agent(agent);
-    HeuristicMatrix &h = instance_->ranking_heuristic_of_agent(agent);
     const uint32_t *nodes = omap.nodes(base_node_[agent], op);
     const uint32_t target = world.goal(agent);
 
     uint32_t tail = nodes[horizon_ - 1];
-    uint32_t tail_dist = h.get(tail, target);
+    ASSERT(distances != nullptr && tail < distances->size(), "invalid heuristic row");
+    uint32_t tail_dist = (*distances)[tail];
     if (tail_dist == HeuristicMatrix::UNREACHABLE) {
         return std::numeric_limits<int64_t>::max() / 4;
     }
@@ -192,6 +193,9 @@ void StepContext::build_order(const World &world) {
 
 void StepContext::build_candidates(const World &world, const CandidatePolicy &policy) {
     const uint32_t wait = ops_->wait_id();
+    // Reuse scoring storage across agents without changing candidate order.
+    std::vector<std::pair<std::pair<int64_t, int64_t>, uint32_t>> scored;
+    scored.reserve(ops_->size());
 
     for (uint32_t i = 0; i < n_; i++) {
         const uint32_t r = i;
@@ -200,15 +204,21 @@ void StepContext::build_candidates(const World &world, const CandidatePolicy &po
 
         const bool at_goal = world.is_disabled(r) || base_pos_[r] == world.goal(r);
         const bool allow_wait = policy.include_wait_operation || at_goal;
+        const bool score_distance = !world.is_disabled(r) || config_.rank_at_goal;
+        const std::vector<uint32_t> *distances = nullptr;
 
-        std::vector<std::pair<std::pair<int64_t, int64_t>, uint32_t>> scored;
-        scored.reserve(ops_->size());
+        scored.clear();
 
         for (uint32_t op = 0; op < ops_->size(); op++) {
             if (op == wait && !allow_wait) continue;
             if (policy.canonical_only && !ops_->is_canonical(op)) continue;
             if (!op_valid(r, op)) continue;
-            scored.push_back({{smart_dist(world, r, op), tie_break(op)}, op});
+            // Fetch lazily on the first valid operation only. No mutex/hash
+            // lookup is needed for subsequent operations of this agent.
+            if (score_distance && distances == nullptr) {
+                distances = &instance_->ranking_heuristic_of_agent(r).distances_to(world.goal(r));
+            }
+            scored.push_back({{smart_dist(world, r, op, distances), tie_break(op)}, op});
         }
 
         std::sort(scored.begin(), scored.end());
