@@ -1,0 +1,134 @@
+name: EPIBT RM benchmark (remaining W3 batches 17-52)
+run-name: EPIBT RM batch ${{ inputs.batch }}
+on:
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: 'Batch 17..52 (see EPIBT_W3_REMAINING_README.md)'
+        type: choice
+        options: ['17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','46','47','48','49','50','51','52']
+        default: '17'
+      previous_run_id:
+        description: 'Optional: resume same batch and commit from epibt-results'
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pibt-benchmark-${{ github.repository }}
+  cancel-in-progress: false
+  queue: max
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        if: inputs.previous_run_id != ''
+        with:
+          name: epibt-results
+          run-id: ${{ inputs.previous_run_id }}
+          github-token: ${{ github.token }}
+          path: epibt-previous
+      - name: Plan and build
+        id: plan
+        env:
+          BATCH: ${{ inputs.batch }}
+          PREVIOUS: ${{ inputs.previous_run_id }}
+        run: |
+          args=()
+          if [[ -n "$PREVIOUS" ]]; then args+=(--previous epibt-previous); fi
+          python tools/epibt_w3_remaining_ci.py prepare --batch "$BATCH" --source "$GITHUB_SHA" "${args[@]}"
+          make -j2 MODE=release build/run_one
+          cp build/run_one epibt-plan/run_one
+      - uses: actions/upload-artifact@v4
+        with:
+          name: epibt-plan
+          path: epibt-plan/
+          if-no-files-found: error
+          retention-days: 14
+  benchmark:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.2.6 scipy==1.15.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: epibt-plan
+          path: epibt-plan
+      - name: Run memory-aware shard
+        timeout-minutes: 160
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p epibt-worker
+          { nproc; lscpu; free -h; cat /proc/self/cgroup; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max 2>/dev/null || true; } > epibt-worker/machine.txt
+          cat epibt-worker/machine.txt
+          chmod +x epibt-plan/run_one
+          python tools/epibt_w3_remaining_ci.py work --shard "$SHARD" --source "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: epibt-shard-${{ matrix.shard }}
+          path: epibt-worker/
+          if-no-files-found: warn
+          retention-days: 14
+  collect:
+    needs: [prepare, benchmark]
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: epibt-plan
+          path: epibt-plan
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: epibt-shard-*
+          path: epibt-workers
+      - uses: actions/download-artifact@v4
+        if: inputs.previous_run_id != ''
+        with:
+          name: epibt-results
+          run-id: ${{ inputs.previous_run_id }}
+          github-token: ${{ github.token }}
+          path: epibt-previous
+      - name: Collect metrics and missing runs
+        env:
+          PREVIOUS: ${{ inputs.previous_run_id }}
+        run: |
+          args=()
+          if [[ -n "$PREVIOUS" ]]; then args+=(--previous epibt-previous); fi
+          python tools/epibt_w3_remaining_ci.py assemble "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: epibt-results
+          path: epibt-results/
+          if-no-files-found: error
+          retention-days: 14
